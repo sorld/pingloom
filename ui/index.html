@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Pingloom</title>
+  <link rel="icon" href="/logo.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="pause" viewBox="0 0 20 20"><path d="M7 4v12M13 4v12" stroke-width="3"/></symbol>
+    <symbol id="play" viewBox="0 0 20 20"><path d="M6 4l10 6-10 6z"/></symbol>
+    <symbol id="reset" viewBox="0 0 20 20"><path d="M3 8a7 7 0 1 1 1 6M3 3v5h5"/></symbol>
+    <symbol id="arrow" viewBox="0 0 20 20"><path d="M10 2v10m-4-4 4 4 4-4M3 12v4h14v-4"/></symbol>
+    <symbol id="sun" viewBox="0 0 20 20"><circle cx="10" cy="10" r="3.6"/><path d="M10 1v2m0 14v2M1 10h2m14 0h2M4 4l1 1m10 10 1 1M4 16l1-1M15 5l1-1"/></symbol>
+    <symbol id="moon" viewBox="0 0 20 20"><path d="M17 12A7.6 7.6 0 0 1 8 3a7.5 7.5 0 1 0 9 9Z"/></symbol>
+    <symbol id="router" viewBox="0 0 20 20"><rect x="2" y="10" width="16" height="7" rx="1.5"/><path d="M5 10V3m10 7V3M6 14h.1m3 0h.1"/></symbol>
+    <symbol id="globe" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><ellipse cx="10" cy="10" rx="3.5" ry="8"/><path d="M2 10h16"/></symbol>
+    <symbol id="pad" viewBox="0 0 20 20"><path d="M6 5h8q3 0 4 7t-5 1H7q-6 6-5-1T6 5Z M5 9h4M7 7v4m6-1h.1m2-2h.1"/></symbol>
+    <symbol id="edit" viewBox="0 0 20 20"><path d="m3 13-1 5 5-1L18 6l-4-4ZM11 5l4 4"/></symbol>
+    <symbol id="flag" viewBox="0 0 20 20"><path d="M4 18V3c5-3 7 3 13 0v9c-6 3-8-3-13 0"/></symbol>
+    <symbol id="lan" viewBox="0 0 20 20"><path d="M2 3h16v10H2zM10 13v4M6 17h8"/></symbol>
+    <symbol id="plus" viewBox="0 0 20 20"><path d="M10 3v14m-7-7h14"/></symbol>
+    <symbol id="status" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><path d="M10 9v5m0-8v.1"/></symbol>
+  </svg>
+  <header>
+    <div class="top">
+      <div class="brand"><img src="/logo.svg" alt="" width="34">Pingloom</div>
+      <nav aria-label="Разделы">
+        <button data-tab="monitor" aria-current="page">Мониторинг</button>
+        <button data-tab="game">Игровой режим<span id="activeMode" hidden></span></button>
+        <button data-tab="events">Журнал</button>
+      </nav>
+      <div class="top-actions">
+        <span id="demo" hidden>ДЕМО</span>
+        <button id="theme" class="icon" title="Сменить тему" aria-label="Сменить тему"><svg><use href="#sun"/></svg></button>
+        <button id="export" title="Экспортировать все измерения сеанса"><svg><use href="#arrow"/></svg> <span>Экспорт CSV</span></button>
+      </div>
+    </div>
+  </header>
+  <main>
+    <div class="session">
+      <div class="left">
+        <span id="live" class="led"></span><strong id="activity">Подключение</strong><time id="elapsed">00:00:00</time>
+        <span class="divider"></span><span class="network"><svg><use href="#lan"/></svg><span id="adapter">Сеть</span></span>
+      </div>
+      <div class="controls">
+        <button id="mark" title="Отметить момент задержки в журнале"><svg><use href="#flag"/></svg>Отметка</button>
+        <button id="pauseBtn"><svg><use href="#pause"/></svg><span>Пауза</span></button>
+        <button id="resetBtn" aria-label="Начать новый сеанс" class="icon" title="Начать новый сеанс"><svg><use href="#reset"/></svg></button>
+      </div>
+    </div>
+    <div id="warning" role="alert" hidden></div>
+    <section id="monitor">
+      <div class="chartHead">
+        <div><h1 id="selected">Cloudflare</h1><code id="address">1.1.1.1</code></div>
+        <div class="segments" aria-label="Окно измерений">
+          <button data-seconds="60" aria-pressed="true">1 мин</button>
+          <button data-seconds="300" aria-pressed="false">5 мин</button>
+          <button data-seconds="900" aria-pressed="false">15 мин</button>
+        </div>
+      </div>
+      <div class="metrics">
+        <div><span>Пинг</span><strong id="rtt">-</strong><small>мс</small></div>
+        <div><span>Джиттер</span><strong id="jitter">-</strong><small>мс</small></div>
+        <div><span>Потери ICMP</span><strong id="loss">-</strong><small>%</small></div>
+        <div title="95% успешных ответов были не медленнее этого значения"><span>Пинг P95</span><strong id="p95">-</strong><small>мс</small></div>
+      </div>
+      <div class="plot">
+        <canvas id="chart" role="img" aria-label="График задержки за выбранный период"></canvas>
+        <div id="tooltip" hidden></div>
+      </div>
+      <div class="chartFoot">
+        <div><span><i class="swatch"></i>Пинг</span><span><i class="broken"></i>Таймаут</span><span id="median"></span></div>
+        <span id="sent"></span>
+      </div>
+      <div class="details">
+        <div class="hosts">
+          <div class="tableHeader"><h2>Контрольные адреса</h2>
+            <button id="editTarget"><svg><use href="#plus"/></svg>Добавить сервер</button>
+          </div>
+          <div class="tableWrap">
+            <table>
+              <thead><tr><th>Узел</th><th>Адрес</th><th>Пинг</th><th>Медиана</th><th>Джиттер</th><th>Потери</th></tr></thead>
+              <tbody id="hostRows"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="diagnosis">
+          <h2>Диагностика</h2>
+          <div class="note"><svg><use href="#status"/></svg><strong id="finding">Собираем данные</strong></div>
+          <p id="advice">Для первого сравнения нужно несколько ответов.</p>
+          <button id="openEvents" class="link">Открыть журнал <span>↗</span></button>
+        </div>
+      </div>
+    </section>
+    <section id="game" hidden>
+      <div class="pageTitle"><h1>Игровой режим</h1><span id="modeBadge">Выключен</span></div>
+      <div class="setup">
+        <div>
+          <form id="modeForm">
+            <fieldset id="settings">
+              <div class="field">
+                <label for="gameName">Приоритет игры</label>
+                <input id="gameName" placeholder="Например, game.exe" list="processes" autocomplete="off" maxlength="85">
+                <p>Windows пометит исходящие пакеты процесса кодом DSCP 46. Эффект зависит от поддержки QoS на роутере.</p>
+              </div>
+              <div class="field">
+                <label for="background">Лимит отдачи фоновой программы</label>
+                <div class="inline"><input id="background" placeholder="Например, OneDrive.exe" list="processes" autocomplete="off" maxlength="85">
+                  <input id="rate" type="number" aria-label="Мегабит в секунду" value="5" min="1" max="1000" required><span>Мбит/с</span></div>
+                <p>Ограничение работает только для исходящего трафика. Оставь имя пустым, чтобы не вводить лимит.</p>
+              </div>
+              <datalist id="processes"></datalist>
+              <div class="field">
+                <label for="standby">Резервное подключение</label>
+                <select id="standby"><option value="0">Не использовать</option></select>
+                <p id="fallbackNote"></p>
+              </div>
+            </fieldset>
+            <button class="primary" type="submit" id="toggleMode">Включить режим</button>
+          </form>
+        </div>
+        <aside>
+          <h2>Состояние</h2>
+          <p id="modeMessage" role="status"></p>
+          <h2>Как это работает</h2>
+          <p>Включи одну или несколько функций. При запуске Windows запросит права администратора.</p>
+          <p>Резерв меняет маршрут только для указанного IPv4 после пяти неудачных проверок подряд. Возврат происходит после 20 успешных проверок. При смене сети игра может разорвать соединение.</p>
+          <p>При выключении режима или закрытии окна Pingloom снимает свои правила. После перезагрузки Windows временные правила не сохраняются.</p>
+        </aside>
+      </div>
+    </section>
+    <section id="events" hidden>
+      <div class="pageTitle"><h1>Журнал сеанса</h1><span id="counts"></span></div>
+      <p class="explain">Отметки игрока, таймауты и скачки за последние 15 минут. Скачок фиксируется при росте задержки на 30 мс и больше за одну пробу.</p>
+      <ol id="log"></ol>
+    </section>
+  </main>
+  <dialog id="targetDialog">
+    <form id="targetForm">
+      <h2>Игровой сервер</h2>
+      <label for="target">IPv4 без порта</label>
+      <input id="target" placeholder="Например, 203.0.113.8" inputmode="decimal" maxlength="15" autocomplete="off">
+      <p>Смена адреса начнет новый сеанс. Если нужны старые измерения, сначала экспортируй CSV. Пустое поле уберет сервер.</p>
+      <p class="err" role="alert" id="targetError"></p>
+      <div class="actions"><button type="button" data-close>Отмена</button><button type="submit" class="primary">Применить</button></div>
+    </form>
+  </dialog>
+  <dialog id="resetDialog">
+    <h2>Начать новый сеанс?</h2>
+    <p>Текущая история измерений и отметки будут удалены из памяти. Игровой режим останется без изменений.</p>
+    <div class="actions"><button data-close>Отмена</button><button id="confirmReset" class="primary">Начать заново</button></div>
+  </dialog>
+  <output id="toast" hidden></output>
+</body></html>
