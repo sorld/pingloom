@@ -1,0 +1,6 @@
+# Файл зависимостей формируется Cargo.
+version = 4
+
+[[package]]
+name = "pingloom_metrics"
+version = "0.1.0"

@@ -1,0 +1,25 @@
+1 ICON "packaging/pingloom.ico"
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "040904B0"
+  BEGIN
+   VALUE "CompanyName", "sorld"
+   VALUE "FileDescription", "Pingloom network monitor"
+   VALUE "FileVersion", "0.1.0"
+   VALUE "InternalName", "Pingloom"
+   VALUE "OriginalFilename", "Pingloom.exe"
+   VALUE "ProductName", "Pingloom"
+   VALUE "ProductVersion", "0.1.0"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation", 0x0409, 1200
+ END
+END
