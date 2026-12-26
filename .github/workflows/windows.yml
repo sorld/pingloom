@@ -1,0 +1,46 @@
+name: Windows x64
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: 'stable'
+          cache: false
+      - name: Подготовить Rust и проверить расчеты
+        shell: pwsh
+        run: |
+          rustup target add wasm32-unknown-unknown
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --manifest-path engine/Cargo.toml --locked
+      - name: Собрать Pingloom
+        shell: pwsh
+        run: ./build.ps1
+      - name: Проверить Go, Windows ICMP и синтаксис PowerShell
+        shell: pwsh
+        run: |
+          go vet ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -count=1 -v ./...
+      - name: Подготовить архив
+        shell: pwsh
+        run: |
+          Copy-Item QUICKSTART.txt dist
+          (Get-FileHash 'dist/Pingloom.exe').Hash.ToLower() + '  Pingloom.exe' | Set-Content 'dist/SHA256.txt' -Encoding ascii
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Pingloom-0.1.0-Windows-x64
+          path: dist/
+          if-no-files-found: error
