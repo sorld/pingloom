@@ -29,10 +29,19 @@ $entry = Get-ItemProperty $registry
 if ($entry.DisplayVersion -ne $version -or $entry.InstallLocation.TrimEnd('\') -ne $folder) {
     throw 'При переустановке потеряна папка или версия'
 }
-$links = New-Object -ComObject WScript.Shell
+# Путь с кириллицей читаем через Unicode-интерфейс проводника Windows.
+$shell = New-Object -ComObject Shell.Application
 foreach ($shortcut in $menu, $desktop) {
-    if (!(Test-Path $shortcut) -or $links.CreateShortcut($shortcut).TargetPath -ne $binary) {
-        throw "Неверный ярлык $shortcut"
+    if (!(Test-Path -LiteralPath $shortcut)) { throw "Нет ярлыка $shortcut" }
+    $parent = $shell.NameSpace([string][IO.Path]::GetDirectoryName($shortcut))
+    $item = $parent.ParseName([IO.Path]::GetFileName($shortcut))
+    $target = [Environment]::ExpandEnvironmentVariables([string]$item.GetLink.Path)
+    Write-Host "Ярлык $shortcut открывает $target"
+    if (-not $target -or !(Test-Path -LiteralPath $target -PathType Leaf)) {
+        throw "Ярлык должен открывать $binary"
+    }
+    if ((Get-Item -LiteralPath $target).FullName -ne (Get-Item -LiteralPath $binary).FullName) {
+        throw "Ожидался файл $binary, получен $target"
     }
 }
 Write-Host 'Переустановка, версия и два ярлыка проверены'
