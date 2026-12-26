@@ -11,6 +11,8 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 12
+    outputs:
+      version: ${{ steps.version.outputs.number }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -25,22 +27,49 @@ jobs:
           rustup target add wasm32-unknown-unknown
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --manifest-path engine/Cargo.toml --locked
-      - name: Собрать Pingloom
+      - name: Подготовить Inno Setup 7
         shell: pwsh
-        run: ./build.ps1
+        run: ./packaging/compiler.ps1
+      - name: Собрать приложение и установщик
+        shell: pwsh
+        run: ./build.ps1 -Setup
       - name: Проверить Go, Windows ICMP и синтаксис PowerShell
         shell: pwsh
         run: |
           go vet ./...
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           go test -count=1 -v ./...
-      - name: Подготовить архив
+      - name: Установить, переустановить и удалить Pingloom
+        shell: pwsh
+        run: ./packaging/test-setup.ps1
+      - id: version
         shell: pwsh
         run: |
-          Copy-Item QUICKSTART.txt dist
-          (Get-FileHash 'dist/Pingloom.exe').Hash.ToLower() + '  Pingloom.exe' | Set-Content 'dist/SHA256.txt' -Encoding ascii
+          $number = (Get-Item 'dist/Pingloom.exe').VersionInfo.ProductVersion
+          "number=$number" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v6
         with:
-          name: Pingloom-0.1.0-Windows-x64
-          path: dist/
+          name: Pingloom-setup
+          path: dist/Pingloom-*-Setup-x64.exe*
           if-no-files-found: error
+          retention-days: 10
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.event.head_commit.message == format('Release v{0}', needs.build.outputs.version)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: Pingloom-setup
+      - name: Опубликовать проверенный установщик
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -eu
+          file="Pingloom-$VERSION-Setup-x64.exe"
+          sha256sum --check "$file.sha256"
+          gh release create "v$VERSION" "$file" "$file.sha256" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Pingloom $VERSION для Windows x64" --notes "Для Windows 10 и 11 x64 скачай $file. Мастер устанавливает приложение для текущего пользователя и добавляет его в меню Пуск. Ярлык на рабочем столе можно включить при установке. Цифровой подписи нет. Рядом с установщиком доступна контрольная сумма SHA-256."

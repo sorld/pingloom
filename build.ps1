@@ -1,3 +1,4 @@
+param([switch]$Setup)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 function Confirm-PingloomStep([string]$Name) {
@@ -20,3 +21,16 @@ $env:GOARCH = 'amd64'
 go build -buildvcs=false -trimpath -ldflags '-s -w -H=windowsgui' -o dist/Pingloom.exe .
 Confirm-PingloomStep 'Go'
 Get-FileHash 'dist/Pingloom.exe' -Algorithm SHA256
+
+if ($Setup) {
+    $compiler = $env:ISCC
+    if (-not $compiler) { $compiler = (Get-Command ISCC.exe -ErrorAction Stop).Source }
+    $version = (Get-Item 'dist\Pingloom.exe').VersionInfo.ProductVersion
+    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Required: windres.exe and valid product version' }
+    & $compiler 'packaging\setup.iss'
+    Confirm-PingloomStep 'Inno Setup'
+    $file = "Pingloom-$version-Setup-x64.exe"
+    $hash = (Get-FileHash "dist\$file" -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $file" | Set-Content "dist\$file.sha256" -Encoding ascii
+    Write-Host "$file  $hash"
+}
