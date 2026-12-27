@@ -192,3 +192,7 @@ dialog h2{font-size:19px;margin-bottom:18px}
  .tableHeader h2{font-size:13px}
  .tableHeader button{font-size:11px}
 }
+
+#otherNode{display:flex;color:var(--warn);justify-content:flex-start;white-space:normal;text-align:left;min-height:22px}
+#otherNode:hover{text-decoration:underline}
+#otherNode:not([hidden])+#openEvents{margin-top:0}

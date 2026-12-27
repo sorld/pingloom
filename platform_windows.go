@@ -69,48 +69,66 @@ func probe(source, ip string) int {
 
 func cstr(p [16]byte) string { return strings.TrimRight(string(p[:]), "\x00") }
 
-func readNetwork() link {
-	var tab [14]uint32
-	code, _, _ := bestRoute.Call(ipNumber(controlA), 0, uintptr(unsafe.Pointer(&tab[0])))
-	result := link{Others: []adapter{}}
-	if code == 0 {
-		result.Active.Index = int(tab[4])
-		if tab[3] != 0 {
-			var b [4]byte
-			binary.LittleEndian.PutUint32(b[:], tab[3])
-			result.Active.Gateway = netip.AddrFrom4(b).String()
-		}
+// Индекс интерфейса и IPv4 следующего узла в MIB_IPFORWARDROW.
+// Для адреса на локальном сегменте next hop может быть нулевым.
+func bestPath(dst string) adapter {
+	if !validIP(dst) {
+		return adapter{}
 	}
+	var row [14]uint32
+	if code, _, _ := bestRoute.Call(ipNumber(dst), 0, uintptr(unsafe.Pointer(&row[0]))); code != 0 {
+		return adapter{}
+	}
+	route := adapter{Index: int(row[4])}
+	if row[3] != 0 {
+		var b [4]byte
+		binary.LittleEndian.PutUint32(b[:], row[3])
+		route.Gateway = netip.AddrFrom4(b).String()
+	}
+	return route
+}
+
+func readPaths(game string) (link, [4]adapter) {
+	paths := [4]adapter{{}, bestPath(controlA), bestPath(controlB), bestPath(game)}
+	paths[0] = paths[1]
+	n := link{Active: paths[1], Others: []adapter{}}
 	var size uint32
 	syscall.GetAdaptersInfo(nil, &size)
 	if size == 0 || size > 16*1024*1024 {
-		return result
+		return n, paths
 	}
 	buf := make([]byte, size)
 	first := (*syscall.IpAdapterInfo)(unsafe.Pointer(&buf[0]))
 	if syscall.GetAdaptersInfo(first, &size) != nil {
-		return result
+		return n, paths
 	}
 	for a := first; a != nil; a = a.Next {
 		inf, err := net.InterfaceByIndex(int(a.Index))
 		if err != nil || inf.Flags&net.FlagUp == 0 || inf.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		item := adapter{int(a.Index), inf.Name, cstr(a.IpAddressList.IpAddress.String), cstr(a.GatewayList.IpAddress.String)}
-		if item.Index == result.Active.Index {
-			if result.Active.Gateway != "" {
-				item.Gateway = result.Active.Gateway
+		device := adapter{Index: int(a.Index), Name: inf.Name, IP: cstr(a.IpAddressList.IpAddress.String), Gateway: cstr(a.GatewayList.IpAddress.String),
+			Tunnel: looksLikeTunnel(a.Type, inf.Name, strings.TrimRight(string(a.Description[:]), "\x00"))}
+		if !validIP(device.Gateway) {
+			device.Gateway = ""
+		}
+		for i, path := range paths {
+			if path.Index != device.Index {
+				continue
 			}
-			if !validIP(item.Gateway) {
-				item.Gateway = ""
+			paths[i] = device
+			if validIP(path.Gateway) {
+				paths[i].Gateway = path.Gateway
 			}
-			result.Active = item
-		} else if validIP(item.IP) && validIP(item.Gateway) {
-			result.Others = append(result.Others, item)
+		}
+		if device.Index == paths[1].Index {
+			n.Active = paths[1]
+		} else if validIP(device.IP) && device.Gateway != "" {
+			n.Others = append(n.Others, device)
 		}
 	}
 	runtime.KeepAlive(buf)
-	return result
+	return n, paths
 }
 
 func executables() []string {

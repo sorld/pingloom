@@ -92,7 +92,7 @@ impl Window {
         if n < 8 {
             return 0;
         }
-        if focus.sent < 5 {
+        if focus.sent < 5 || self.values[selected].last() == Some(&MISSING) {
             return 1;
         }
         let (mut local, mut both) = (0, 0);
@@ -118,8 +118,24 @@ impl Window {
         }
         if focus.p95.unwrap_or_default() as f64 - focus.median.unwrap_or_default() > 25.0
             || focus.jitter.unwrap_or_default() > 12.0
+            || focus.maximum.unwrap_or_default() as f64 - focus.median.unwrap_or_default() >= 30.0
         {
             return 6;
+        }
+        // Если все ответы внешнего узла ниже разрешения таймера, нельзя
+        // судить о качестве пути до внешнего сервера по одной серии ICMP.
+        if selected != 0 && focus.maximum == Some(0) {
+            return 8;
+        }
+        if self.stats.iter().enumerate().any(|(i, s)| {
+            i != 0
+                && i != selected
+                && s.sent > 0
+                && (s.lost > 0
+                    || s.maximum.unwrap_or_default() as f64 - s.median.unwrap_or_default() >= 30.0
+                    || s.jitter.unwrap_or_default() > 12.0)
+        }) {
+            return 9;
         }
         7
     }
@@ -240,5 +256,43 @@ mod tests {
         assert_eq!(metric(3, 0), 0.0);
         reset();
         assert_eq!(evaluate(0), 0);
+    }
+
+    #[test]
+    fn zero_tunnel_and_remote_timeout_are_not_stable() {
+        let mut w = Window::default();
+        for i in 0..60 {
+            let google = match i {
+                51 => -1,
+                59 => 215,
+                _ => 27,
+            };
+            w.push([0, 0, google, -2]);
+        }
+        w.evaluate(1);
+        assert_eq!(w.result, 8);
+        assert_eq!(w.stats[1].last, Some(0));
+        assert_eq!(w.stats[2].lost, 1);
+        assert_eq!(w.stats[2].last, Some(215));
+        w.evaluate(2);
+        assert_eq!(w.result, 5);
+        w.evaluate(0);
+        assert_eq!(w.result, 9);
+    }
+
+    #[test]
+    fn missing_latest_probe_is_not_a_healthy_path() {
+        let mut w = Window::default();
+        for _ in 0..59 {
+            w.push([1, 20, 19, -2]);
+        }
+        w.push([1, 20, 215, -2]);
+        w.evaluate(2);
+        assert_eq!(w.result, 6);
+        w.evaluate(1);
+        assert_eq!(w.result, 9);
+        w.push([1, -2, 19, -2]);
+        w.evaluate(1);
+        assert_eq!(w.result, 1);
     }
 }

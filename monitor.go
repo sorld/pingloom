@@ -22,6 +22,7 @@ const controlB = "8.8.8.8"
 type adapter struct {
 	Index             int
 	Name, IP, Gateway string
+	Tunnel            bool
 }
 type link struct {
 	Active adapter
@@ -32,20 +33,23 @@ type event struct {
 	Type, Text string
 }
 type point struct {
-	Time   int64
-	Values [4]int
+	Time    int64
+	Values  [4]int
+	Gateway string `json:"-"`
 }
 type state struct {
-	Online  bool
-	Paused  bool
-	Demo    bool
-	Start   int64
-	Nodes   [4]string
-	Network link
-	Logs    []event
-	Points  []point
-	Mode    modeStatus
-	Count   int
+	Online     bool
+	Paused     bool
+	Demo       bool
+	Start      int64
+	Nodes      [4]string
+	Network    link
+	Routes     [4]adapter
+	RouteSince [4]int64
+	Logs       []event
+	Points     []point
+	Mode       modeStatus
+	Count      int
 }
 type meter struct {
 	sync.Mutex
@@ -70,17 +74,22 @@ func (m *meter) log(kind, text string) {
 func createMeter(demo bool) *meter {
 	m := &meter{rng: rand.New(rand.NewSource(42))}
 	m.Demo = demo
-	m.Network = readNetwork()
+	if !demo {
+		m.Network, m.Routes = readPaths("")
+	}
 	m.Online = windowsHost && !demo
 	m.Nodes = [4]string{m.Network.Active.Gateway, controlA, controlB, ""}
 	m.reset()
 	if demo {
-		m.Network = link{Active: adapter{1, "Ethernet", "192.168.1.4", "192.168.1.1"}, Others: []adapter{{2, "Wi-Fi", "192.168.2.3", "192.168.2.1"}}}
+		m.Network = link{Active: adapter{1, "Ethernet", "192.168.1.4", "192.168.1.1", false}, Others: []adapter{{2, "Wi-Fi", "192.168.2.3", "192.168.2.1", false}}}
+		for i := range m.Routes {
+			m.Routes[i] = m.Network.Active
+		}
 		m.Nodes = [4]string{"192.168.1.1", controlA, controlB, "203.0.113.8"}
 		m.Start = time.Now().Add(-239 * time.Second).UnixMilli()
 		m.Logs[0].Time = m.Start
 		for i := 0; i < 240; i++ {
-			m.add(point{m.Start + int64(i)*1000, m.example()})
+			m.add(point{Time: m.Start + int64(i)*1000, Values: m.example()})
 		}
 	}
 	return m
@@ -90,6 +99,7 @@ func (m *meter) reset() {
 	m.generation++
 	m.Start = time.Now().UnixMilli()
 	m.Points = nil
+	m.RouteSince = [4]int64{}
 	m.Count = 0
 	m.Logs = nil
 	m.log("start", "Сеанс запущен")
@@ -135,8 +145,9 @@ func (m *meter) add(p point) {
 		m.Points = m.Points[1:]
 	}
 	if len(m.Points) > 0 && p.Time-m.Points[len(m.Points)-1].Time > 2300 {
-		m.Points = append(m.Points, point{p.Time - 1000, [4]int{missing, missing, missing, missing}})
+		m.Points = append(m.Points, point{Time: p.Time - 1000, Values: [4]int{missing, missing, missing, missing}})
 	}
+	p.Gateway = m.Nodes[0]
 	m.Points = append(m.Points, p)
 	if len(m.Points) > maxSamples {
 		m.Points = m.Points[len(m.Points)-maxSamples:]
@@ -160,20 +171,21 @@ func (m *meter) run(done <-chan struct{}) {
 			continue
 		}
 		if m.Demo {
-			m.add(point{time.Now().UnixMilli(), m.example()})
+			m.add(point{Time: time.Now().UnixMilli(), Values: m.example()})
 			m.Unlock()
 			continue
 		}
 		if m.Count%5 == 0 {
-			next := readNetwork()
-			if next.Active.Gateway != m.Nodes[0] || next.Active.Index != m.Network.Active.Index {
-				m.Nodes[0] = next.Active.Gateway
-				for i := range m.Points {
-					m.Points[i].Values[0] = missing
-				}
-				m.log("network", "Сменился сетевой интерфейс. Статистика роутера начата заново")
+			// Системные запросы списка адаптеров не должны мешать выдаче состояния окна.
+			game, revision := m.Nodes[3], m.generation
+			m.Unlock()
+			next, routes := readPaths(game)
+			m.Lock()
+			if revision != m.generation || m.Paused {
+				m.Unlock()
+				continue
 			}
-			m.Network = next
+			m.applyNetwork(next, routes)
 		}
 		nodes, gen := m.Nodes, m.generation
 		m.Unlock()
@@ -202,7 +214,15 @@ func (m *meter) snapshot(ms int64, guard modeStatus) []byte {
 	for start > 0 && end-start < 900 && data.Points[start-1].Time >= ms {
 		start--
 	}
-	data.Points = data.Points[start:end]
+	// Маскируем старый маршрут только в копии для графика. CSV сохраняет исходные строки.
+	data.Points = append([]point(nil), data.Points[start:end]...)
+	for j := range data.Points {
+		for i, since := range m.RouteSince {
+			if data.Points[j].Time < since {
+				data.Points[j].Values[i] = missing
+			}
+		}
+	}
 	b, _ := json.Marshal(data)
 	return b
 }
@@ -215,7 +235,7 @@ func (m *meter) export(w io.Writer) {
 	out := csv.NewWriter(w)
 	out.Comma = ';'
 	defer out.Flush()
-	_ = out.Write([]string{"time_utc", "gateway_" + nodes[0], "control_" + nodes[1], "control_" + nodes[2], "target_" + nodes[3]})
+	_ = out.Write([]string{"time_utc", "gateway_ms", "control_" + nodes[1], "control_" + nodes[2], "target_" + nodes[3], "gateway_ip"})
 	for _, p := range data {
 		row := []string{time.UnixMilli(p.Time).UTC().Format(time.RFC3339Nano)}
 		for _, v := range p.Values {
@@ -228,7 +248,7 @@ func (m *meter) export(w io.Writer) {
 				row = append(row, strconv.Itoa(v))
 			}
 		}
-		_ = out.Write(row)
+		_ = out.Write(append(row, p.Gateway))
 	}
 }
 

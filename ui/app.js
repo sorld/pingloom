@@ -2,7 +2,7 @@
 
 const $ = id => document.getElementById(id);
 const all = selector => [...document.querySelectorAll(selector)];
-const labels = ['Роутер', 'Cloudflare', 'Google', 'Сервер игры'];
+const labels = ['Шлюз', 'Cloudflare', 'Google', 'Сервер игры'];
 const icons = ['router','globe','globe','pad'];
 const key = location.hash.slice(1) || sessionStorage.getItem('access');
 if (key) sessionStorage.setItem('access', key);
@@ -14,7 +14,9 @@ const headers = {'X-Pingloom':key||'','Content-Type':'application/json'};
 const icon = name => '<svg aria-hidden="true"><use href="#'+name+'"/></svg>';
 const stamp = t => new Date(t).toLocaleTimeString('ru-RU',{hour12:false});
 const num = (v,decimals=0) => v<0 ? '—' : v.toFixed(decimals).replace('.',',');
-const ms = (n,d=0) => n<0 ? '—' : num(n,d)+' мс';
+const rtt = (n,d=0) => n>=0 && n<1 ? '<1' : num(n,d);
+const ms = (n,d=0) => n<0 ? '—' : rtt(n,d)+' мс';
+const jitter = n => n<0 ? '—' : num(n,1)+' мс';
 const loss = v => v < 0 ? '—' : num(v, v && v<100 ? 1:0)+'%';
 const uiColor = name => getComputedStyle(document.documentElement).getPropertyValue('--'+name).trim();
 
@@ -156,13 +158,55 @@ $('modeForm').onsubmit=async e=>{
 const messages=[
   ['Собираем данные','Для сравнения нужно не менее 8 измерений.','tone'],
   ['Нет измерений','Проверь сетевой адаптер и доступность адреса. Ошибки локального API не учитываются как потери.','warn'],
-  ['Проверь локальную сеть','Таймауты до роутера и обоих внешних узлов совпали. Сравни соединение по кабелю и Wi-Fi.','bad'],
-  ['Сбой за роутером возможен','Оба внешних узла не ответили одновременно, а роутер был доступен. Проверь нагрузку на канал.','warn'],
+  ['Проверь локальную сеть','Шлюз и оба контрольных адреса одновременно пропустили ответы. Сравни измерения на другом подключении.','bad'],
+  ['Таймауты внешних узлов','Оба внешних узла не ответили одновременно, а шлюз был доступен. Проверь нагрузку на канал.','warn'],
   ['Нет ответов ICMP','Узел может блокировать ping. Проверь доступность в игре и сравни с другими адресами.','warn'],
   ['Есть таймауты','Узел пропустил часть ответов. Сравни графики других адресов в те же моменты.','warn'],
-  ['Пинг нестабилен','Есть скачки задержки. Проверь фоновую отдачу и сравни пинг до роутера.','warn'],
-  ['Связь стабильна','За выбранный интервал нет таймаутов и значительных скачков до выбранного адреса.','good']
+  ['Пинг нестабилен','Есть скачки задержки. Проверь фоновую отдачу и сравни пинг до шлюза.','warn'],
+  ['Адрес отвечает','За выбранный интервал на этом узле нет таймаутов и крупных скачков задержки.','good'],
+  ['Все ответы быстрее 1 мс','Такой ICMP-ответ может быть локальным. По нему нельзя оценить путь до внешнего узла.','warn'],
+  ['Есть сбои на другом узле','Этот адрес отвечает ровно. Сравни его с другими строками.','warn']
 ];
+
+function diagnostic(code) {
+  const route=data.Routes?.[selected]||data.Network.Active;
+  let [title,note,color]=messages[code];
+  const tunnel=route.Tunnel;
+  const split=data.Routes?.[1]?.Index!==data.Routes?.[2]?.Index;
+  if((code===2||code===3) && (split||data.Network.Active.Tunnel)) {
+    title='Совпали таймауты';
+    note=split?'Контрольные адреса идут через разные адаптеры. По совпадению таймаутов место сбоя определить нельзя.':
+      'Шлюз принадлежит туннелю. Эти пробы не показывают состояние домашнего роутера.';
+  } else if (code===8 && tunnel) {
+    title='Возможен локальный ответ';
+    note='Все ICMP-ответы быстрее 1 мс. Их мог вернуть сам туннель. Задержка до '+labels[selected]+' не подтверждена.';
+  } else if (code===7 && tunnel) {
+    title=selected===0?'Отвечает шлюз туннеля':'Узел отвечает через туннель';
+    note=selected===0?'Это виртуальный шлюз. Его пинг не показывает качество Wi-Fi или кабеля.':
+      'Туннель может сам отвечать на ICMP. Сравни с остальными адресами и показаниями в игре.';
+    color='tone';
+  }
+  const other=[1,2,3].filter(i=>i!==selected&&data.Nodes[i]&&stats[i][6]>0)
+    .sort((a,b)=>stats[b][4]-stats[a][4]||stats[b][8]-stats[a][8])
+    .find(i=>stats[i][5]>0 || stats[i][8]-stats[i][1]>=30 || stats[i][3]>12);
+  if(data.Paused) {
+    title='Измерения на паузе';
+    note='На графике и в таблице показаны данные до паузы.';
+    color='tone';
+  }
+  const link=$('otherNode');
+  link.hidden=other===undefined||data.Paused;
+  if(!link.hidden) {
+    const s=stats[other];
+    const problem=s[5]>0?(s[0]<0?'нет ответа':ms(s[0]))+' · '+loss(s[4])+' потерь ICMP':
+      s[8]-s[1]>=30?'пик '+ms(s[8]):'джиттер '+jitter(s[3]);
+    link.textContent=labels[other]+' · '+problem;
+    link.onclick=()=>{selected=other;marker=null;render();};
+  }
+  $('finding').textContent=title;
+  $('advice').textContent=note;
+  $('finding').parentElement.style.color='var(--'+color+')';
+}
 
 function updateStats() {
   const end=data.Points.at(-1)?.Time || Date.now();
@@ -174,17 +218,14 @@ function updateStats() {
   const s=stats[selected];
   $('selected').textContent=labels[selected];
   $('address').textContent=data.Nodes[selected] || 'Адрес не определен';
-  $('rtt').textContent=num(s[0]);
+  $('rtt').textContent=rtt(s[0]);
   $('jitter').textContent=num(s[3],1);
   $('loss').textContent=num(s[4],1);
   $('loss').style.color=s[4]>0?'var(--bad)':'';
-  $('p95').textContent=num(s[2]);
+  $('p95').textContent=rtt(s[2]);
   $('median').textContent='Медиана '+ms(s[1],s[1]%1?1:0);
   $('sent').textContent=s[6]+' проб · без ответа '+s[5];
-  const [title,note,color]=messages[code];
-  $('finding').textContent=title;
-  $('advice').textContent=note;
-  $('finding').parentElement.style.color='var(--'+color+')';
+  diagnostic(code);
   $('editTarget').innerHTML=data.Nodes[3]?icon('edit')+'Изменить сервер':icon('plus')+'Добавить сервер';
   let rows=$('hostRows');
   for(let i=0;i<4;i++){
@@ -198,9 +239,13 @@ function updateStats() {
     }
     row.hidden=i===3&&!data.Nodes[i];
     row.classList.toggle('focus',selected===i);
+    const button=row.cells[0].firstChild;
+    if(button.textContent!==labels[i])button.innerHTML=icon(icons[i])+labels[i];
+    const path=data.Routes?.[i];
+    row.title=path?.Name?(path.Tunnel?'Туннель · ':'')+path.Name:'';
     row.cells[0].firstChild.setAttribute('aria-pressed',String(selected===i));
     const a=stats[i];
-    [data.Nodes[i]||'—',ms(a[0]),ms(a[1],a[1]%1?1:0),ms(a[3],1),loss(a[4])].forEach((value,j)=>{row.cells[j+1].textContent=value;});
+    [data.Nodes[i]||'—',ms(a[0]),ms(a[1],a[1]%1?1:0),jitter(a[3]),loss(a[4])].forEach((value,j)=>{row.cells[j+1].textContent=value;});
     row.cells[5].style.color=a[4]>0?'var(--bad)':'';
   }
   draw();
@@ -232,7 +277,7 @@ function draw() {
   const divisions=scale===5||scale===10||scale===150?5:4;
   for(let i=0;i<=divisions;i++){
     const v=i*scale/divisions,py=Math.floor(y(v))+.5;
-    ctx.fillText(v, left-12,py);
+    ctx.fillText(v===0 && max===0 ? '<1' : v, left-12,py);
     line(left,py,right,py,grid);
   }
   const ticks=w>750?6:w>490?4:3;
@@ -321,14 +366,16 @@ function logs() {
 function render(){
   if(!data) { displayConnection(); return; }
   $('demo').hidden=!data.Demo;
-  $('adapter').textContent=data.Network.Active.Name||'Нет активного адаптера';
+  labels[0]=data.Network.Active.Tunnel?'Шлюз туннеля':'Шлюз';
+  if (selected===3 && !data.Nodes[3])selected=1;
+  const route=data.Routes?.[tab==='monitor'?selected:1]||data.Network.Active;
+  $('adapter').textContent=route.Name?(route.Tunnel?'Туннель · ':'')+route.Name:'Маршрут не определен';
   $('activity').textContent=data.Paused?'На паузе':'Идет замер';
   $('live').classList.toggle('stopped',data.Paused);
   $('pauseBtn').innerHTML=icon(data.Paused?'play':'pause')+'<span>'+(data.Paused?'Продолжить':'Пауза')+'</span>';
   $('pauseBtn').setAttribute('aria-label',data.Paused?'Продолжить':'Пауза');
   const duration=Math.max(0,Math.floor(((data.Points.at(-1)?.Time ||data.Start)-data.Start)/1000));
   $('elapsed').textContent=[Math.floor(duration/3600),Math.floor(duration/60)%60,duration%60].map(n=>String(n).padStart(2,'0')).join(':');
-  if (selected===3 && !data.Nodes[3])selected=1;
   updateMode();
   if(tab==='monitor')updateStats();
   if(tab==='events')logs();
@@ -362,6 +409,7 @@ function displayConnection() {
   $('reason').textContent=messages[offline];
   $('activity').textContent=offline==='transport'?'Переподключение':'Нет новых данных';
   $('live').classList.add('stopped');
+  $('otherNode').hidden=true;
   $('finding').textContent='Диагностика приостановлена';
   $('advice').textContent=time?'Последнее измерение в '+stamp(time)+'. На графике сохранена история.':'Ждем данные от приложения.';
   $('finding').parentElement.style.color='var(--warn)';

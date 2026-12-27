@@ -33,7 +33,7 @@ func TestProcessNames(t *testing.T) {
 	}
 }
 func TestProfile(t *testing.T) {
-	n := link{adapter{1, "A", "192.168.10.1", "192.168.10.254"}, []adapter{{2, "B", "192.168.11.1", "192.168.11.254"}}}
+	n := link{adapter{1, "A", "192.168.10.1", "192.168.10.254", false}, []adapter{{2, "B", "192.168.11.1", "192.168.11.254", false}}}
 	for _, cfg := range []modeConfig{
 		{}, {Game: "Foo.exe", Background: "FOO.EXE", Limit: 1}, {Background: "a.exe", Limit: 0},
 		{Background: "a.exe", Limit: 1001}, {Target: controlA, Reserve: 2}, {Target: "127.0.0.1", Reserve: 2},
@@ -114,7 +114,7 @@ func TestSessionControls(t *testing.T) {
 func TestBoundedHistory(t *testing.T) {
 	m := createMeter(false)
 	for i := 0; i < maxSamples+120; i++ {
-		m.add(point{int64(i) * 1000, [4]int{i, 20, 30, -2}})
+		m.add(point{Time: int64(i) * 1000, Values: [4]int{i, 20, 30, -2}})
 	}
 	if len(m.Points) != maxSamples || m.Points[0].Values[0] != 120 {
 		t.Fatal(len(m.Points))
@@ -126,7 +126,7 @@ func TestBoundedHistory(t *testing.T) {
 }
 func TestCSV(t *testing.T) {
 	m := createMeter(false)
-	m.add(point{0, [4]int{1, timeout, missing, 20}})
+	m.add(point{Time: 0, Values: [4]int{1, timeout, missing, 20}})
 	var out bytes.Buffer
 	m.export(&out)
 	if !strings.Contains(out.String(), "1970-01-01T00:00:00Z;1;timeout;;20") {
@@ -189,5 +189,44 @@ func TestWorkerLifecycle(t *testing.T) {
 	c.exchange(current, signal{Phase: "off"})
 	if _, ok := c.exchange(current, signal{Phase: "active"}); ok {
 		t.Fatal("reused session")
+	}
+}
+
+func TestRouteIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		kind              uint32
+		name, description string
+		tunnel            bool
+	}{
+		{6, "client-tun", "", true}, {6, "Private", "Wintun Userspace Tunnel", true},
+		{131, "Link", "", true}, {6, "tun0", "", true}, {6, "wg1", "", true}, {6, "Ethernet 2", "", false},
+		{71, "Wi-Fi", "Intel", false}, {6, "Fortune", "Office", false},
+	} {
+		if looksLikeTunnel(tc.kind, tc.name, tc.description) != tc.tunnel {
+			t.Fatal(tc.name)
+		}
+	}
+}
+
+func TestChangeOfRouteKeepsCSV(t *testing.T) {
+	m := createMeter(true)
+	m.Points = m.Points[:0]
+	m.add(point{Time: 1, Values: [4]int{5, 19, 21, 30}})
+	paths := m.Routes
+	paths[0] = adapter{Index: 34, Name: "test-tun", Gateway: "192.0.2.1", Tunnel: true}
+	paths[1] = paths[0]
+	m.applyNetwork(link{Active: paths[0]}, paths)
+	m.add(point{Time: time.Now().UnixMilli() + 1, Values: [4]int{0, 0, 24, 32}})
+	var s state
+	if e := json.Unmarshal(m.snapshot(0, modeStatus{}), &s); e != nil {
+		t.Fatal(e)
+	}
+	if s.Points[0].Values != [4]int{-2, -2, 21, 30} || s.Points[len(s.Points)-1].Values != [4]int{0, 0, 24, 32} || !s.Network.Active.Tunnel {
+		t.Fatal(s.Points)
+	}
+	var out bytes.Buffer
+	m.export(&out)
+	if !strings.Contains(out.String(), ";5;19;21;30;192.168.1.1") || !strings.Contains(out.String(), ";0;0;24;32;192.0.2.1") {
+		t.Fatal(out.String())
 	}
 }
