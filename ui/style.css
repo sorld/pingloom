@@ -100,7 +100,12 @@ td svg{color:var(--muted)}
 .link{padding:0;margin-top:8px;gap:4px}
 .link:hover{background:none;color:var(--accent)}
 #warning,.err{color:var(--bad);white-space:pre-line;overflow-wrap:anywhere}
-#warning{padding:9px 0}
+#warning{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--rule);font-size:13px;line-height:1.45}
+#warning[hidden]{display:none}
+#retry{margin-left:auto;border:1px solid var(--rule);color:var(--tone)}
+body[data-offline] .plot,body[data-offline] .chartFoot{opacity:.42}
+body[data-offline] #rtt{color:var(--muted)}
+body[data-offline] #live{background:var(--bad)}
 .pageTitle{margin:26px 0 10px}
 .pageTitle span{color:var(--muted);font-size:13px}
 .setup{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(245px,1fr);gap:6vw;margin-top:24px;padding-bottom:24px}

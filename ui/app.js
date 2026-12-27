@@ -9,7 +9,8 @@ if (key) sessionStorage.setItem('access', key);
 history.replaceState(null,'',location.pathname);
 let data, engine, marker, notice, lastMode, pulling = false;
 let selected = 1, interval = 60, tab = 'monitor', stats = [], points = [], configLoaded = false;
-let unavailable = 0;
+let offline = '', failures = 0, watching, reconnect, leaving = false, inFlight;
+const headers = {'X-Pingloom':key||'','Content-Type':'application/json'};
 const icon = name => '<svg aria-hidden="true"><use href="#'+name+'"/></svg>';
 const stamp = t => new Date(t).toLocaleTimeString('ru-RU',{hour12:false});
 const num = (v,decimals=0) => v<0 ? '—' : v.toFixed(decimals).replace('.',',');
@@ -26,11 +27,11 @@ function tell(text) {
 
 async function post(route,body={},binary=false) {
   const res = await fetch('/'+route, {
-    method:'POST',headers:{'X-Pingloom':key||'','Content-Type':'application/json'},
-    body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(6000)
+    method:'POST',headers,
+    body:JSON.stringify(body),cache:'no-store',signal:route.startsWith('state?') ? inFlight.signal : AbortSignal.timeout(6500)
   });
   if (!res.ok) {
-    if (res.status===403) throw new Error('Сеанс закрыт. Запусти Pingloom заново.');
+    if (res.status===403) throw Object.assign(new Error('Сеанс закрыт. Открой Pingloom из меню "Пуск".'),{closed:true});
     const obj=await res.json().catch(()=>({}));
     throw new Error(obj.error||'Запрос не выполнен');
   }
@@ -44,7 +45,7 @@ function setTab(name) {
     else btn.removeAttribute('aria-current');
     $(btn.dataset.tab).hidden = btn.dataset.tab!==name;
   }
-  if (name==='game' && data) {
+  if (name==='game' && data && !offline) {
     updateMode();
     post('processes').then(files=>{
       $('processes').replaceChildren(...files.map(f=>new Option(f,f)));
@@ -318,7 +319,7 @@ function logs() {
 }
 
 function render(){
-  if(!data)return;
+  if(!data) { displayConnection(); return; }
   $('demo').hidden=!data.Demo;
   $('adapter').textContent=data.Network.Active.Name||'Нет активного адаптера';
   $('activity').textContent=data.Paused?'На паузе':'Идет замер';
@@ -331,35 +332,127 @@ function render(){
   updateMode();
   if(tab==='monitor')updateStats();
   if(tab==='events')logs();
+  displayConnection();
+}
+
+// Состояние панели и качество интернета независимы. Во время разрыва оставляем
+// только историю, а команды и текущие показания возвращаем после нового снимка.
+function displayConnection() {
+  // При остановке проб приложение еще принимает команды. Оставляем экспорт
+  // истории и возможность снять активные правила игрового режима.
+  const stalled=offline==='stalled' && !!data;
+  const blocked=!!offline || !data;
+  for(const id of ['editTarget','mark','pauseBtn','resetBtn','export','confirmReset'])$(id).disabled=blocked;
+  $('targetForm').querySelector('[type=submit]').disabled=blocked;
+  $('warning').hidden=!offline;
+  document.body.toggleAttribute('data-offline',!!offline);
+  if(!blocked)return;
+  if(stalled) $('export').disabled=false;
+  $('toggleMode').disabled=!(stalled && ['active','starting'].includes(data.Mode.Status));
+  $('settings').disabled=true;
+  if(!offline)return;
+  const time=data?.Points?.at(-1)?.Time;
+  const messages={
+    closed:'Ключ сеанса недействителен. Открой Pingloom из меню "Пуск".',
+    stalled:'Приложение отвечает, но новые измерения пока не поступают.',
+    panel:'Ошибка отображения. Обнови окно, если повторная попытка не поможет.',
+    transport:'Окно потеряло связь с Pingloom. Повторяем подключение.'+
+      (failures>=12?' Если приложение закрыто, запусти его из меню "Пуск".':'')
+  };
+  $('reason').textContent=messages[offline];
+  $('activity').textContent=offline==='transport'?'Переподключение':'Нет новых данных';
+  $('live').classList.add('stopped');
+  $('finding').textContent='Диагностика приостановлена';
+  $('advice').textContent=time?'Последнее измерение в '+stamp(time)+'. На графике сохранена история.':'Ждем данные от приложения.';
+  $('finding').parentElement.style.color='var(--warn)';
+  if(!stalled) {
+    $('activeMode').hidden=true;
+    $('modeBadge').textContent='Нет данных';
+    $('modeBadge').style.color='var(--muted)';
+    $('modeMessage').textContent='Состояние правил Windows неизвестно.';
+  }
+  for (const id of ['rtt','p95','jitter','loss'])$(id).textContent='—';
+  $('loss').style.color='';
+  $('sent').textContent=time?'История до '+stamp(time):'';
+  $('median').textContent='';
+  for (const row of $('hostRows').rows) {
+    for(let i=2;i<6;i++)row.cells[i].textContent='—';
+    row.cells[5].style.color='';
+  }
 }
 
 async function refresh(){
-  if(pulling)return;
+  if(pulling || leaving || !engine)return;
   pulling=true;
+  inFlight=new AbortController();
+  const timer=setTimeout(()=>inFlight.abort(),4500);
+  let received=false;
   try {
-    data=await post('state?seconds=900');
-    data.Logs??=[];data.Points??=[];
+    const next=await post('state?seconds=900');
+    received=true;
+    next.Logs??=[];next.Points??=[];
+    data=next;
     if(lastMode!==data.Mode.Status&&data.Mode.Status==='error'&&tab!=='game')tell('Проверь настройки игрового режима');
     lastMode=data.Mode.Status;
-    unavailable=0;
-    $('warning').hidden=true;
+    failures=0;
+    const age=Date.now()-(data.Points.at(-1)?.Time||data.Start);
+    offline=!data.Paused && age>6500?'stalled':'';
     render();
-  }catch(err){
-    unavailable++;
-    $('warning').hidden=false;
-    $('warning').textContent=err.message;
-    $('live').classList.add('stopped');$('activity').textContent='Нет связи';
-    if(unavailable>=3)$('warning').textContent='Нет связи с приложением. Запусти Pingloom заново.';
-  } finally {pulling=false;}
+  } catch(err){
+    if(leaving)return;
+    failures++;
+    offline=received?'panel':err.closed?'closed':'transport';
+    if(received)console.error(err);
+    displayConnection();
+  } finally {clearTimeout(timer);pulling=false;inFlight=null;}
 }
 
+// Долгий запрос подтверждает, что окно еще открыто, даже если Edge остановил
+// секундный таймер. Повторное подключение не сбрасывает сеанс и правила Windows.
+async function watchWindow() {
+  if(watching || leaving || !key || !engine)return;
+  clearTimeout(reconnect);
+  const controller=watching=new AbortController();
+  try {
+    const response=await fetch('/window',{method:'POST',headers,signal:controller.signal,cache:'no-store'});
+    if(!response.ok)return;
+    const reader=response.body.getReader();
+    while(!(await reader.read()).done) { /* Данные проб идут через /state. */ }
+  } catch {
+    // О состоянии сеанса судим по ответам API, а не только по обрыву этого канала.
+  } finally {
+    if(watching===controller) {
+      watching=null;
+      if(!leaving)reconnect=setTimeout(watchWindow,2500);
+    }
+  }
+}
+
+function wake(){
+  if(!engine || leaving)return;
+  watchWindow();
+  refresh();
+}
+$('retry').onclick=()=>{if(engine)wake();else location.reload();};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake();});
+window.addEventListener('online',wake);
+window.addEventListener('pageshow',()=>{leaving=false;wake();});
+window.addEventListener('pagehide',e=>{
+  if(e.persisted)return;
+  leaving=true;
+  clearTimeout(reconnect);
+  watching?.abort();inFlight?.abort();
+  fetch('/leave',{method:'POST',headers,keepalive:true}).catch(()=>{});
+});
+
 async function start(){
+  displayConnection();
   const response=await fetch('/metrics.wasm');
   engine=(await WebAssembly.instantiate(await response.arrayBuffer())).instance.exports;
-  await refresh();
+  wake();
   setInterval(refresh,1000);
 }
-window.addEventListener('pagehide',()=>{
-  fetch('/leave',{method:'POST',headers:{'X-Pingloom':key||''},keepalive:true}).catch(()=>{});
+start().catch(e=>{
+  $('warning').hidden=false;
+  $('reason').textContent='Не удалось запустить модуль статистики. '+e.message;
 });
-start().catch(e=>{$('warning').hidden=false;$('warning').textContent='Не удалось запустить модуль статистики. '+e.message;});

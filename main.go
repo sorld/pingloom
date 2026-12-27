@@ -27,6 +27,8 @@ type panel struct {
 	host, key, port string
 	last            atomic.Int64
 	closing         atomic.Int64
+	windows         atomic.Int64
+	done            chan struct{}
 }
 
 func (p *panel) handler() http.Handler {
@@ -87,6 +89,8 @@ func (p *panel) handler() http.Handler {
 		}
 		p.last.Store(time.Now().Unix())
 		switch r.URL.Path {
+		case "/window":
+			p.watchWindow(w, r)
 		case "/state":
 			p.closing.Store(0)
 			seconds, _ := strconv.Atoi(r.URL.Query().Get("seconds"))
@@ -159,29 +163,32 @@ func (p *panel) handler() http.Handler {
 }
 
 func (p *panel) serve(listener net.Listener, stop <-chan os.Signal) error {
-	done := make(chan struct{})
-	go p.meter.run(done)
-	defer close(done)
+	p.done = make(chan struct{})
+	go p.meter.run(p.done)
 	server := &http.Server{Handler: p.handler(), ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 7 * time.Second, WriteTimeout: 12 * time.Second, MaxHeaderBytes: 16384}
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(listener) }()
 	clock := time.NewTicker(time.Second)
 	defer clock.Stop()
-	p.last.Store(time.Now().Unix())
+	previous := time.Now().Unix()
+	p.last.Store(previous)
 loop:
 	for {
 		select {
 		case err := <-failed:
+			close(p.done)
+			p.mode.stop()
 			return err
 		case <-stop:
 			break loop
 		case t := <-clock.C:
-			closing := p.closing.Load()
-			if t.Unix()-p.last.Load() > 210 || closing > 0 && t.Unix()-closing >= 5 {
+			if p.shouldStop(t.Unix(), previous) {
 				break loop
 			}
+			previous = t.Unix()
 		}
 	}
+	close(p.done)
 	p.mode.stop()
 	// Оставляем локальную связь до подтверждения отката. При потере связи помощник
 	// независимо завершает цикл и снимает созданные им правила.
