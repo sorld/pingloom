@@ -208,6 +208,43 @@ function diagnostic(code) {
   $('finding').parentElement.style.color='var(--'+color+')';
 }
 
+// Разовая проверка привязана к адресу и маршруту. При смене сети
+// отбрасываем и прошлый результат, и запоздалый ответ на старый запрос.
+let checkPath='',checking=false;
+function displayCheck() {
+  const available=data && !offline && !data.Demo && !data.Paused && tab==='monitor' && (selected===1 || selected===2);
+  const path=available?JSON.stringify([data.Start,selected,data.RouteSince?.[selected],data.Routes?.[selected]]):'';
+  if(path!==checkPath){
+    $('checkResult').hidden=true;
+    checkPath=path;
+  }
+  $('check').hidden=!available;
+  $('check').disabled=checking;
+  $('check').textContent=checking?'Проверяем...':'Проверить TLS';
+}
+
+$('check').onclick=async()=>{
+  if(checking || !checkPath)return;
+  const path=checkPath;
+  checking=true;
+  $('checkResult').hidden=true;
+  displayCheck();
+  let result;
+  try {
+    const reply=await post('check',{Node:selected});
+    result='TCP + TLS · '+ms(reply.ms)+' · '+stamp(Date.now())+'\nВремя подключения с проверкой сертификата. В статистику пинга не входит.';
+  } catch(e) {
+    result=e instanceof TypeError || e.name==='TimeoutError'?'Нет результата проверки. Повтори попытку.':e.message;
+  } finally {
+    checking=false;
+    displayCheck();
+    if(path===checkPath) {
+      $('checkResult').textContent=result;
+      $('checkResult').hidden=false;
+    }
+  }
+};
+
 function updateStats() {
   const end=data.Points.at(-1)?.Time || Date.now();
   points=data.Points.filter(p=>p.Time>end-interval*1000);
@@ -385,6 +422,7 @@ function render(){
 // Состояние панели и качество интернета независимы. Во время разрыва оставляем
 // только историю, а команды и текущие показания возвращаем после нового снимка.
 function displayConnection() {
+  displayCheck();
   // При остановке проб приложение еще принимает команды. Оставляем экспорт
   // истории и возможность снять активные правила игрового режима.
   const stalled=offline==='stalled' && !!data;

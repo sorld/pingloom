@@ -195,4 +195,7 @@ dialog h2{font-size:19px;margin-bottom:18px}
 
 #otherNode{display:flex;color:var(--warn);justify-content:flex-start;white-space:normal;text-align:left;min-height:22px}
 #otherNode:hover{text-decoration:underline}
-#otherNode:not([hidden])+#openEvents{margin-top:0}
+#check{color:var(--fg);border:1px solid var(--rule);padding:0 9px;margin-right:10px;min-height:28px}
+#check:hover{background:var(--soft)}
+#checkResult{font-size:12px;white-space:pre-line;color:var(--tone)}
+body[data-offline] .metrics small{visibility:hidden}

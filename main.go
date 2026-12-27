@@ -28,6 +28,7 @@ type panel struct {
 	last            atomic.Int64
 	closing         atomic.Int64
 	windows         atomic.Int64
+	checking        atomic.Bool
 	done            chan struct{}
 }
 
@@ -121,6 +122,18 @@ func (p *panel) handler() http.Handler {
 				return
 			}
 			send(true)
+		case "/check":
+			var cmd struct{ Node int }
+			if decoder.Decode(&cmd) != nil {
+				reject("Некорректный узел")
+				return
+			}
+			elapsed, err := p.checkTLS(r.Context(), cmd.Node)
+			if err != nil {
+				reject(err.Error())
+				return
+			}
+			send(map[string]int64{"ms": elapsed})
 		case "/processes":
 			if p.meter.Demo {
 				send([]string{})
